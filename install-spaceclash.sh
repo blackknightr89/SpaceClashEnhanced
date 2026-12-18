@@ -48,6 +48,8 @@ SC_CNC_URL="${SC_CNC_URL:-https://github.com/FunkyFr3sh/cnc-ddraw/releases/downl
 # Hash SHA-256 conocido de la imagen (Space Clash (Spain).bin, 791527968 bytes)
 SC_BIN_SHA256="a0d007d205f83c3307294b5d8211eca588361584dba986010b6516efe0bc2e10"
 SC_ISO_SHA256="88f14eb7c20cef85b5ba563b1127b821419159ac057b0999cce22f0944889c0b"   # misma imagen ya convertida a .iso
+SC_ISO_IT_SHA256="7b400257aac13305ec5bbe0424a311ea36befd7ee009e79bf83fea779f59b23c" # edición italiana (.iso, 1999)
+SC_EDITION=""                                            # es | it: la fija detect_edition (sección 5b)
 
 # Rutas derivadas
 ISO_PATH="$SC_ROOT/media/SPACE_CLASH.iso"
@@ -208,7 +210,7 @@ verify_image() {
     if [[ "${SKIP_HASH:-0}" != 1 ]]; then
         log "Verificando SHA-256 de la imagen (puede tardar unos segundos)…"
         local h; h=$(sha256sum "${SC_BIN:-$SC_ISO_SRC}" | cut -d' ' -f1)
-        if [[ "$h" == "$SC_BIN_SHA256" || "$h" == "$SC_ISO_SHA256" ]]; then ok "Imagen verificada"
+        if [[ "$h" == "$SC_BIN_SHA256" || "$h" == "$SC_ISO_SHA256" || "$h" == "$SC_ISO_IT_SHA256" ]]; then ok "Imagen verificada"
         else warn "Hash distinto al esperado ($h). Puede ser otra edición; se continúa igualmente."; fi
     fi
 }
@@ -393,6 +395,41 @@ PATCHES=(
   "SPACE.EXE|755e60f6f820377b45088841fd109174071b97e96c361cc40424dcaf87201cba|11cf4fd0865fcd813063565fb972176ae00c748509b1bddd1eab36e746526a93|0x0df86:75:eb 0x0d6fd:e8ee2b010085c07509e8e52b010085c074f7:66c705907081008002 0x0d706::66c70592708100e001 0x201e1:e86a010000:9090909090 0x201eb:e860010000:9090909090 0x1c070:0fbf0d927081000fbf15907081000fafca:8b0d707646000faf0d7876460090909090 0x20303:0fbf0d927081000fbf15907081000fafca:8b0d707646000faf0d7876460090909090 0x20365:0fbf0d927081000fbf15907081000fafca:8b0d707646000faf0d7876460090909090 0x203ae:0fbf0d927081000fbf15907081000fafca:8b0d707646000faf0d7876460090909090 0x203f7:0fbf0d927081000fbf15907081000fafca:8b0d707646000faf0d7876460090909090 0x205b7:0fbf0d927081000fbf15907081000fafca:8b0d707646000faf0d7876460090909090 0x2063a:0fbf0d927081000fbf15907081000fafca:8b0d707646000faf0d7876460090909090"
 )
 
+#  Edición italiana: los mismos parches P1-P4 de SPACE.EXE, en sus posiciones y con sus direcciones
+#  (alto/ancho del juego en 0x817250/0x817252, DDSURFACEDESC en 0x467818). Se eligen en detect_edition.
+#  CLASH.EXE italiano (5e8bc886…) no lleva parches: no tiene el chequeo de procesos que corrige P1 (en
+#  su lugar busca una unidad de tipo CD-ROM, y el CD virtual R: lo es) y P2-P4 son solo de SPACE.EXE.
+PATCHES_IT=(
+  "SPACE.EXE|0d886e7c460a429b6d93817685ce828a936f2e077eb5a34c28d936899496bc51|d6caabec0f59455e1a3d94382c66e667e76742261a7ce2226c579e4689492167|0x0e146:75:eb 0x0d8bd:e89e29010085c07509e89529010085c074f7:66c705507281008002 0x0d8c6::66c70552728100e001 0x20131:e88a010000:9090909090 0x2013b:e880010000:9090909090 0x1c210:0fbf0d527281000fbf15507281000fafca:8b0d207846000faf0d2878460090909090 0x20273:0fbf0d527281000fbf15507281000fafca:8b0d207846000faf0d2878460090909090 0x202d5:0fbf0d527281000fbf15507281000fafca:8b0d207846000faf0d2878460090909090 0x2031e:0fbf0d527281000fbf15507281000fafca:8b0d207846000faf0d2878460090909090 0x20367:0fbf0d527281000fbf15507281000fafca:8b0d207846000faf0d2878460090909090 0x20527:0fbf0d527281000fbf15507281000fafca:8b0d207846000faf0d2878460090909090 0x205aa:0fbf0d527281000fbf15507281000fafca:8b0d207846000faf0d2878460090909090"
+)
+
+# Edición del juego según los EXE originales del CD extraído (no según la imagen: otro volcado del mismo
+# CD tiene otro hash). Fija SC_EDITION (es|it) y, para la italiana, sus parches y ningún runtime.
+# Devuelve 1 si la edición no se reconoce.
+detect_edition() {
+    local hc hs
+    hc=$(sha256sum "$CD_DIR/CLASH.EXE" 2>/dev/null | cut -d' ' -f1)
+    hs=$(sha256sum "$CD_DIR/SPACE.EXE" 2>/dev/null | cut -d' ' -f1)
+    case "$hc|$hs" in
+        78fb6b3f8cf44887e76dd731e96b13a12cbca3bd5378c49dc8a9a8ae798ce8dc\|755e60f6f820377b45088841fd109174071b97e96c361cc40424dcaf87201cba)
+            SC_EDITION=es ;;
+        5e8bc8863f53e6a0d634c6f661c8f8604f729191ff15f2e0ef1c39e76db577ac\|0d886e7c460a429b6d93817685ce828a936f2e077eb5a34c28d936899496bc51)
+            SC_EDITION=it; PATCHES=("${PATCHES_IT[@]}"); RUNTIME_IMPORTS=() ;;
+        *) SC_EDITION=""; return 1 ;;
+    esac
+}
+
+check_edition() {   # en install: rechaza una edición desconocida antes de crear el prefijo
+    if detect_edition; then
+        ok "Edición: $([[ "$SC_EDITION" == it ]] && echo italiana || echo española)"
+    elif [[ "$SC_PATCH" == 1 ]]; then
+        die "Versión del juego no reconocida (CLASH.EXE $(sha256sum "$CD_DIR/CLASH.EXE" 2>/dev/null | cut -c1-12)…, SPACE.EXE $(sha256sum "$CD_DIR/SPACE.EXE" 2>/dev/null | cut -c1-12)…). Ediciones soportadas: española (CD de Dinamic Multimedia) e italiana."
+    else
+        warn "Versión del juego no reconocida; se instala sin parches (--no-patch)."
+        RUNTIME_IMPORTS=()   # sus offsets son de la edición española: en otra edición no se tocan los EXE
+    fi
+}
+
 apply_patches() {
     if [[ "$SC_PATCH" != 1 ]]; then warn "Parches desactivados (SC_PATCH=0): el juego no funcionará en Wine."; return; fi
     log "Aplicando parches de compatibilidad…"
@@ -535,10 +572,14 @@ find_runtime_dll() {   # imprime la ruta de scenh.dll: la compilada aquí (si ha
 }
 
 setup_runtime() {
+    if [[ "$SC_EDITION" == it ]]; then   # scenh.dll y RUNTIME_IMPORTS usan direcciones de la edición española
+        ok "Runtime de mejoras no disponible en la edición italiana: se instala sin él"
+        return
+    fi
     if [[ "$SC_RUNTIME" != 1 || "$SC_PATCH" != 1 ]]; then
         set_import_name GDI32.dll
         [[ "$SC_RUNTIME" != 1 ]] && ok "Runtime de mejoras desactivado (--no-runtime)"
-        return
+        return 0   # con --no-patch solo, la prueba anterior da 1 y set -e cortaría la instalación
     fi
     local dll
     dll=$(find_runtime_dll)
@@ -1230,6 +1271,7 @@ cmd_install() {
         bin_to_iso
         extract_cd
     fi
+    check_edition
     create_prefix
     install_files
     set_import_name GDI32.dll   # los parches 5b se verifican sobre el EXE sin el runtime
@@ -1294,7 +1336,8 @@ cmd_doctor() {
     if [[ "$SC_PATCH" == 1 ]]; then
         local e f orig final rest
         local rt=0 off h
-        [[ -f "$GAME_DIR/scenh.dll" && $(import_name "$GAME_DIR/CLASH.EXE" 0x806d4) == SCENH.dll ]] && rt=1
+        detect_edition || true
+        ((${#RUNTIME_IMPORTS[@]})) && [[ -f "$GAME_DIR/scenh.dll" && $(import_name "$GAME_DIR/CLASH.EXE" 0x806d4) == SCENH.dll ]] && rt=1
         for e in "${PATCHES[@]}"; do
             IFS='|' read -r f orig final rest <<<"$e"
             if ((rt)); then

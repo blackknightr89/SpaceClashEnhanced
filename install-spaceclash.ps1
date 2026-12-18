@@ -95,6 +95,8 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest/Expand-Archive mu
 $ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BinSha256   = 'a0d007d205f83c3307294b5d8211eca588361584dba986010b6516efe0bc2e10'
 $IsoSha256   = '88f14eb7c20cef85b5ba563b1127b821419159ac057b0999cce22f0944889c0b'
+$IsoItSha256 = '7b400257aac13305ec5bbe0424a311ea36befd7ee009e79bf83fea779f59b23c'   # edición italiana (.iso)
+$Edition     = ''         # es | it: la fija Select-Edition según los EXE del CD
 $CncUrl      = 'https://github.com/FunkyFr3sh/cnc-ddraw/releases/download/v7.1.0.0/cnc-ddraw.zip'
 $GameExes    = @('CLASH.EXE', 'SPACE.EXE')
 # ffmpeg para -Videos Fit (solo si no hay uno en el PATH). Build "essentials" de gyan.dev, versión fija.
@@ -126,6 +128,26 @@ $Patches = @(
            @(0x1c070, $P4o, $P4n), @(0x20303, $P4o, $P4n), @(0x20365, $P4o, $P4n),
            @(0x203ae, $P4o, $P4n), @(0x203f7, $P4o, $P4n), @(0x205b7, $P4o, $P4n),
            @(0x2063a, $P4o, $P4n)) }
+)
+
+# Edición italiana: los mismos parches P1-P4 de SPACE.EXE en sus posiciones y con sus direcciones
+# (alto/ancho del juego en 0x817250/0x817252, DDSURFACEDESC en 0x467818). CLASH.EXE italiano
+# (5e8bc886…) no lleva parches: no tiene el chequeo de procesos que corrige P1 (en su lugar busca una
+# unidad de tipo CD-ROM) y P2-P4 son solo de SPACE.EXE.
+$P4oIt = '0fbf0d527281000fbf15507281000fafca'
+$P4nIt = '8b0d207846000faf0d2878460090909090'
+$PatchesIt = @(
+    @{ File = 'SPACE.EXE'
+       Orig = '0d886e7c460a429b6d93817685ce828a936f2e077eb5a34c28d936899496bc51'
+       Final = 'd6caabec0f59455e1a3d94382c66e667e76742261a7ce2226c579e4689492167'
+       Edits = @(
+           @(0x0e146, '75', 'eb'),
+           @(0x0d8bd, 'e89e29010085c07509e89529010085c074f7', '66c70550728100800266c70552728100e001'),
+           @(0x20131, 'e88a010000', '9090909090'),
+           @(0x2013b, 'e880010000', '9090909090'),
+           @(0x1c210, $P4oIt, $P4nIt), @(0x20273, $P4oIt, $P4nIt), @(0x202d5, $P4oIt, $P4nIt),
+           @(0x2031e, $P4oIt, $P4nIt), @(0x20367, $P4oIt, $P4nIt), @(0x20527, $P4oIt, $P4nIt),
+           @(0x205aa, $P4oIt, $P4nIt)) }
 )
 
 # Runtime de mejoras (scenh.dll, carpeta runtime\). El juego la carga porque se renombra su import
@@ -314,7 +336,7 @@ function Expand-GameImage {
     if (-not $SkipHash) {
         Write-Step 'Verificando SHA-256 de la imagen…'
         $h = Get-Sha256 $img
-        if ($h -eq $BinSha256 -or $h -eq $IsoSha256) { Write-Ok 'Imagen verificada' }
+        if ($h -eq $BinSha256 -or $h -eq $IsoSha256 -or $h -eq $IsoItSha256) { Write-Ok 'Imagen verificada' }
         else { Write-Warn2 "Hash distinto al esperado ($h). Puede ser otra edición; se continúa." }
     }
     Write-Step "Extrayendo el CD en $CdDir (≈660 MB)…"
@@ -322,6 +344,35 @@ function Expand-GameImage {
     $n = [ScIso]::ExtractAll($img, $CdDir)
     if (-not (Test-Path (Join-Path $CdDir 'UNCLASH.EXE'))) { Fail 'La extracción no produjo UNCLASH.EXE: imagen inválida' }
     Write-Ok "$n archivos extraídos"
+}
+
+# Edición según los EXE originales del CD extraído (no según la imagen: otro volcado del mismo CD tiene
+# otro hash). Para la italiana elige sus parches y ningún runtime (scenh.dll usa direcciones de la
+# española). Devuelve $false si no se reconoce.
+function Select-Edition {
+    $hc = $(if (Test-Path "$CdDir\CLASH.EXE") { Get-Sha256 "$CdDir\CLASH.EXE" } else { '' })
+    $hs = $(if (Test-Path "$CdDir\SPACE.EXE") { Get-Sha256 "$CdDir\SPACE.EXE" } else { '' })
+    switch ("$hc|$hs") {
+        '78fb6b3f8cf44887e76dd731e96b13a12cbca3bd5378c49dc8a9a8ae798ce8dc|755e60f6f820377b45088841fd109174071b97e96c361cc40424dcaf87201cba' {
+            $script:Edition = 'es'; return $true }
+        '5e8bc8863f53e6a0d634c6f661c8f8604f729191ff15f2e0ef1c39e76db577ac|0d886e7c460a429b6d93817685ce828a936f2e077eb5a34c28d936899496bc51' {
+            $script:Edition = 'it'; $script:Patches = $PatchesIt; $script:RuntimeImports = @(); return $true }
+    }
+    $script:Edition = ''
+    return $false
+}
+
+# Edición italiana: su CLASH.EXE busca una unidad de tipo CD-ROM (GetDriveTypeA) y sale si no la encuentra,
+# y una letra de SUBST es una unidad fija. El lanzador monta entonces una copia de la imagen (CD.iso) con
+# Mount-DiskImage, que no requiere administrador.
+function Copy-CdImage {
+    $dst = Join-Path $InstallDir 'CD.iso'
+    if (Test-Path $dst) { Write-Ok "Imagen del CD para el lanzador: $dst"; return }
+    $img = Resolve-Image
+    if ($img -notmatch '\.iso$') { Fail "La edición italiana necesita la imagen .iso (el lanzador la monta como unidad de CD): $img" }
+    Write-Step 'Copiando la imagen del CD para el lanzador (≈660 MB)…'
+    Copy-Item -LiteralPath $img -Destination $dst
+    Write-Ok "Imagen del CD para el lanzador: $dst"
 }
 
 # --------------------------------------------------------------------------- #
@@ -461,6 +512,7 @@ function Set-ScenhKey([string]$Ini, [string]$Section, [string]$Key, [string]$Val
 }
 
 function Install-Runtime {
+    if ($script:Edition -eq 'it') { Write-Ok 'Runtime de mejoras no disponible en la edición italiana: se instala sin él'; return }
     if ($NoRuntime) {
         Set-ImportName 'GDI32.dll' | Out-Null
         Write-Ok 'Runtime de mejoras desactivado (-NoRuntime)'; return
@@ -912,7 +964,8 @@ function Install-Videos {
 #  administrador. En su lugar, el lanzador asigna una letra a la carpeta CD con SUBST (no requiere
 #  administrador), escribe CDSC.INS con esa letra (lo que haría SC.EXE) y ejecuta CLASH.EXE
 #  directamente; el parche P1 permite arrancar sin SC.EXE. La música (\Musicas) y los vídeos (\Videos)
-#  se leen de esa letra.
+#  se leen de esa letra. Edición italiana (hay CD.iso): su CLASH.EXE exige una unidad CD-ROM, así que el
+#  lanzador monta la imagen con Mount-DiskImage y la desmonta al salir si la montó él.
 $LauncherCode = @'
 # Lanzador de Space Clash para Windows (generado por install-spaceclash.ps1)
 #   -SinVideos: directo al menú principal, sin los vídeos de inicio (logos e intro)
@@ -939,29 +992,43 @@ function Build-NoVideoView {
         catch { Copy-Item $f.FullName $dst }
     }
 }
+$Iso = Join-Path $Root 'CD.iso'
+$mounted = $false
 try {
     if (Get-Process -Name CLASH, SPACE -ErrorAction SilentlyContinue) { throw 'El juego ya está en ejecución.' }
-    $view = $Cd
-    if ($SinVideos) { Build-NoVideoView; $view = $NoVid }
-    # ¿Ya hay una letra apuntando a esa carpeta? (p.ej. de una ejecución anterior interrumpida)
-    $letter = $null
-    foreach ($line in (cmd /c subst)) {
-        if ($line -match '^([A-Z]):\\: => (.+)$' -and $Matches[2].TrimEnd('\') -ieq $view) { $letter = $Matches[1] }
-    }
     $created = $false
-    if (-not $letter) {
-        $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() })
-        $letter = 'RQPONMLKJIHGFZYXWVU'.ToCharArray() | ForEach-Object { [string]$_ } |
-                  Where-Object { $used -notcontains $_ } | Select-Object -First 1
-        if (-not $letter) { throw 'No hay letras de unidad libres para el CD virtual.' }
-        cmd /c "subst ${letter}: `"$view`"" | Out-Null
-        if (-not (Test-Path "${letter}:\UNCLASH.EXE")) { throw "No se pudo asignar ${letter}: a $view" }
-        $created = $true
+    if (Test-Path $Iso) {   # edición italiana: unidad de tipo CD-ROM con la imagen montada
+        if ($SinVideos) { L 'Edición italiana: -SinVideos no se aplica (los vídeos se leen de la imagen)' }
+        if (-not (Get-DiskImage -ImagePath $Iso).Attached) { Mount-DiskImage -ImagePath $Iso | Out-Null; $mounted = $true }
+        $letter = $null
+        for ($i = 0; $i -lt 40 -and -not $letter; $i++) {   # la letra puede tardar un instante en aparecer
+            $letter = (Get-DiskImage -ImagePath $Iso | Get-Volume -ErrorAction SilentlyContinue).DriveLetter
+            if (-not $letter) { Start-Sleep -Milliseconds 250 }
+        }
+        if (-not $letter) { throw "No se pudo montar $Iso como unidad de CD" }
+        $letter = [string]$letter; $view = "${letter}:\"
+    } else {
+        $view = $Cd
+        if ($SinVideos) { Build-NoVideoView; $view = $NoVid }
+        # ¿Ya hay una letra apuntando a esa carpeta? (p.ej. de una ejecución anterior interrumpida)
+        $letter = $null
+        foreach ($line in (cmd /c subst)) {
+            if ($line -match '^([A-Z]):\\: => (.+)$' -and $Matches[2].TrimEnd('\') -ieq $view) { $letter = $Matches[1] }
+        }
+        if (-not $letter) {
+            $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() })
+            $letter = 'RQPONMLKJIHGFZYXWVU'.ToCharArray() | ForEach-Object { [string]$_ } |
+                      Where-Object { $used -notcontains $_ } | Select-Object -First 1
+            if (-not $letter) { throw 'No hay letras de unidad libres para el CD virtual.' }
+            cmd /c "subst ${letter}: `"$view`"" | Out-Null
+            if (-not (Test-Path "${letter}:\UNCLASH.EXE")) { throw "No se pudo asignar ${letter}: a $view" }
+            $created = $true
+        }
     }
     [System.IO.File]::WriteAllText((Join-Path $Game 'CDSC.INS'), "${letter}:\", [System.Text.Encoding]::ASCII)
     # Vídeos 4:3 con barras (-Videos Fit): regenerarlos si cambió la resolución del monitor (1-2 min)
     $fit = Join-Path $Root 'VideosFit.ps1'
-    if ((Test-Path $fit) -and -not $SinVideos) {
+    if ((Test-Path $fit) -and -not $SinVideos -and -not (Test-Path $Iso)) {
         & $fit -Mode check
         if ($LASTEXITCODE -ne 0) {
             L 'Adaptando los vídeos a la resolución del monitor…'
@@ -984,6 +1051,8 @@ try {
     L "ERROR: $_"
     Add-Type -AssemblyName System.Windows.Forms
     [System.Windows.Forms.MessageBox]::Show("$_", 'Space Clash') | Out-Null
+} finally {
+    if ($mounted) { Dismount-DiskImage -ImagePath $Iso | Out-Null; L "Imagen desmontada" }
 }
 '@
 
@@ -1028,6 +1097,20 @@ function Invoke-Install {
     Test-Requirements
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     Expand-GameImage
+    if (Select-Edition) { Write-Ok "Edición: $(if ($script:Edition -eq 'it') { 'italiana' } else { 'española' })" }
+    else {
+        $hc = Get-Sha256 "$CdDir\CLASH.EXE"; $hs = Get-Sha256 "$CdDir\SPACE.EXE"
+        Fail ("Versión del juego no reconocida (CLASH.EXE {0}…, SPACE.EXE {1}…). Ediciones soportadas: española (CD de Dinamic Multimedia) e italiana." -f $hc.Substring(0, 12), $hs.Substring(0, 12))
+    }
+    if ($script:Edition -eq 'it') { Copy-CdImage }
+    else {   # una CD.iso de una instalación italiana anterior haría que el lanzador usara la rama italiana
+        $iso = Join-Path $InstallDir 'CD.iso'
+        if (Test-Path $iso) {
+            if ($IsWin) { Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue | Out-Null }
+            Remove-Item -Force $iso
+            Write-Ok "Eliminada la imagen de la edición italiana anterior ($iso)"
+        }
+    }
     Install-GameFiles
     Set-ImportName 'GDI32.dll' | Out-Null   # P1-P4 se verifican sobre el EXE sin el runtime
     Install-Patches
@@ -1065,7 +1148,8 @@ function Invoke-Doctor {
     Write-Host "InstallDir = $InstallDir"
     Report 'CD extraído (UNCLASH.EXE, MUSICAS, VIDEOS)' ((Test-Path "$CdDir\UNCLASH.EXE") -and (Test-Path "$CdDir\MUSICAS\M0.WAV") -and (Test-Path "$CdDir\VIDEOS\INTRO.MPG"))
     Report 'Juego copiado (CLASH.EXE, SPACE.EXE, ANI\)' ((Test-Path "$GameDir\CLASH.EXE") -and (Test-Path "$GameDir\SPACE.EXE") -and (@(Get-ChildItem -ErrorAction SilentlyContinue "$GameDir\ANI").Count -gt 300))
-    $rt = (Test-Path "$GameDir\scenh.dll") -and (Test-Path "$GameDir\CLASH.EXE") -and
+    Select-Edition | Out-Null
+    $rt = ($RuntimeImports.Count -gt 0) -and (Test-Path "$GameDir\scenh.dll") -and (Test-Path "$GameDir\CLASH.EXE") -and
           ((Get-ImportName (Join-Path $GameDir 'CLASH.EXE') 0x806d4) -eq 'SCENH.dll')
     foreach ($p in $Patches) {
         $f = Join-Path $GameDir $p.File
@@ -1137,6 +1221,8 @@ function Invoke-Uninstall {
         Write-Ok "Partidas copiadas a $backup (para recuperarlas, copialas a $GameDir después de instalar)"
     }
     if ($IsWin) {
+        $iso = Join-Path $InstallDir 'CD.iso'   # edición italiana: el lanzador pudo dejarla montada
+        if (Test-Path $iso) { Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue | Out-Null }
         foreach ($line in (cmd /c subst)) {
             if ($line -match '^([A-Z]):\\: => (.+)$' -and ($Matches[2].TrimEnd('\') -ieq $CdDir -or
                 $Matches[2].TrimEnd('\') -ieq (Join-Path $InstallDir 'CD-sin-videos'))) { cmd /c "subst $($Matches[1]): /d" | Out-Null }

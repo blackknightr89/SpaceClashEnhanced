@@ -23,6 +23,9 @@ el triple de área que a 1024×768.
 
 > ⚠️ **Este repositorio NO incluye el juego.** Necesitás tu propia copia del CD original de Space Clash
 > (edición española) en forma de imagen de disco. Aquí solo hay instaladores y documentación.
+> También se reconoce la edición italiana (`.iso`): se le aplican los mismos parches adaptados a su
+> `SPACE.EXE` (su `CLASH.EXE` no los necesita), pero sin el runtime de mejoras `scenh.dll`. Como su
+> `CLASH.EXE` exige una unidad de CD, en Windows el lanzador monta una copia de la imagen (`CD.iso`).
 
 ---
 
