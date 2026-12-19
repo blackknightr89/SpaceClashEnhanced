@@ -582,6 +582,40 @@ function Set-IniKey([string]$Ini, [string]$Key, [string]$Value) {   # solo dentr
     [System.IO.File]::WriteAllLines($Ini, $out.ToArray())
 }
 
+# Regenerar la caché del enumerador de DirectShow (32 y 64 bits) enumerando las
+# categorías de renderizadores de audio y MIDI. Si la caché se borra y nadie la
+# regenera, el grafo de 32 bits del juego no encuentra ningún renderizador de
+# audio: RenderFile devuelve VFW_S_PARTIAL_RENDER y los vídeos suenan mudos.
+function Update-DevEnumCache {
+    $code = @'
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices; using System.Runtime.InteropServices.ComTypes;
+[ComImport, Guid("29840822-5B84-11D0-BD3B-00A0C911CE86"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ICreateDevEnum { [PreserveSig] int CreateClassEnumerator([In] ref Guid cat, out IEnumMoniker e, int flags); }
+public static class DevEnumCache {
+    public static void Refresh(string category) {
+        var de = (ICreateDevEnum)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("62BE5D10-60EB-11D0-BD3B-00A0C911CE86")));
+        Guid cat = new Guid(category); IEnumMoniker e;
+        if (de.CreateClassEnumerator(ref cat, out e, 0) == 0 && e != null) {
+            var m = new IMoniker[1];
+            while (e.Next(1, m, IntPtr.Zero) == 0) { Marshal.ReleaseComObject(m[0]); }
+            Marshal.ReleaseComObject(e);
+        }
+        Marshal.ReleaseComObject(de);
+    }
+}
+"@
+[DevEnumCache]::Refresh('E0F158E1-CB04-11D0-BD4E-00A0C911CE86')   # renderizadores de audio
+[DevEnumCache]::Refresh('4EFE2452-168A-11D1-BC76-00C04FB9453B')   # renderizadores MIDI
+'@
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $native = if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' }
+    foreach ($dir in 'SysWOW64', $native) {
+        $exe = Join-Path $env:windir "$dir\WindowsPowerShell\v1.0\powershell.exe"
+        if (Test-Path $exe) { & $exe -NoProfile -NonInteractive -EncodedCommand $enc 2>&1 | Out-Null }
+    }
+}
+
 function Set-VmrMerit([bool]$Low) {
     if (-not $IsWin) { return }
     if ($Low) {
@@ -593,6 +627,7 @@ function Set-VmrMerit([bool]$Low) {
         # Invalidar la caché del enumerador de DirectShow para que relea los filtros
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue 'HKCU:\Software\Microsoft\ActiveMovie\devenum'
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue 'HKCU:\Software\Microsoft\ActiveMovie\devenum 64-bit'
+        Update-DevEnumCache
     } elseif (Test-Path $VmrKey) {
         Remove-Item -Recurse -Force $VmrKey
     }
