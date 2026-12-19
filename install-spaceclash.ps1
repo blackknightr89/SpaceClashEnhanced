@@ -168,6 +168,8 @@ $CompatFlags = '~ WINXPSP3 256COLOR DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE'
 
 # Rutas derivadas
 $CdDir    = Join-Path $InstallDir 'CD'
+# cmd.exe de Windows por ruta explícita: el PATH puede traer otro "cmd" delante (p. ej. el de devkitPro)
+$CmdExe   = if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }
 $GameDir  = Join-Path $InstallDir 'SCLASH'
 $Launcher = Join-Path $InstallDir 'SpaceClash.ps1'
 $VideoFit = Join-Path $InstallDir 'VideosFit.ps1'
@@ -975,6 +977,8 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Cd = Join-Path $Root 'CD'; $Game = Join-Path $Root 'SCLASH'
 $NoVid = Join-Path $Root 'CD-sin-videos'
 New-Item -ItemType Directory -Force -Path (Join-Path $Root 'logs') | Out-Null
+# cmd.exe de Windows por ruta explícita: el PATH puede traer otro "cmd" delante (p. ej. el de devkitPro)
+$CmdExe = if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }
 $Log = Join-Path $Root 'logs\launcher.log'
 function L($m) { Add-Content -Path $Log -Value ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $m) }
 # Vista del CD sin LOGO, DINAMIC ni INTRO (el juego omite los vídeos que no existen). CLASH.EXE solo lee
@@ -1012,7 +1016,7 @@ try {
         if ($SinVideos) { Build-NoVideoView; $view = $NoVid }
         # ¿Ya hay una letra apuntando a esa carpeta? (p.ej. de una ejecución anterior interrumpida)
         $letter = $null
-        foreach ($line in (cmd /c subst)) {
+        foreach ($line in (& $CmdExe /c subst)) {
             if ($line -match '^([A-Z]):\\: => (.+)$' -and $Matches[2].TrimEnd('\') -ieq $view) { $letter = $Matches[1] }
         }
         if (-not $letter) {
@@ -1020,7 +1024,7 @@ try {
             $letter = 'RQPONMLKJIHGFZYXWVU'.ToCharArray() | ForEach-Object { [string]$_ } |
                       Where-Object { $used -notcontains $_ } | Select-Object -First 1
             if (-not $letter) { throw 'No hay letras de unidad libres para el CD virtual.' }
-            cmd /c "subst ${letter}: `"$view`"" | Out-Null
+            & $CmdExe /c "subst ${letter}: `"$view`"" | Out-Null
             if (-not (Test-Path "${letter}:\UNCLASH.EXE")) { throw "No se pudo asignar ${letter}: a $view" }
             $created = $true
         }
@@ -1046,7 +1050,7 @@ try {
     # CLASH.EXE espera a SPACE.EXE, pero por las dudas esperar a que no quede ninguno
     while (Get-Process -Name CLASH, SPACE -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 2 }
     L "Juego terminado (código $($p.ExitCode))"
-    if ($created) { cmd /c "subst ${letter}: /d" | Out-Null }
+    if ($created) { & $CmdExe /c "subst ${letter}: /d" | Out-Null }
 } catch {
     L "ERROR: $_"
     Add-Type -AssemblyName System.Windows.Forms
@@ -1223,9 +1227,9 @@ function Invoke-Uninstall {
     if ($IsWin) {
         $iso = Join-Path $InstallDir 'CD.iso'   # edición italiana: el lanzador pudo dejarla montada
         if (Test-Path $iso) { Dismount-DiskImage -ImagePath $iso -ErrorAction SilentlyContinue | Out-Null }
-        foreach ($line in (cmd /c subst)) {
+        foreach ($line in (& $CmdExe /c subst)) {
             if ($line -match '^([A-Z]):\\: => (.+)$' -and ($Matches[2].TrimEnd('\') -ieq $CdDir -or
-                $Matches[2].TrimEnd('\') -ieq (Join-Path $InstallDir 'CD-sin-videos'))) { cmd /c "subst $($Matches[1]): /d" | Out-Null }
+                $Matches[2].TrimEnd('\') -ieq (Join-Path $InstallDir 'CD-sin-videos'))) { & $CmdExe /c "subst $($Matches[1]): /d" | Out-Null }
         }
         Set-VmrMerit $false
         Set-CompatLayers $false
