@@ -1104,6 +1104,7 @@ function Invoke-Install {
     if (Select-Edition) { Write-Ok "Edición: $(if ($script:Edition -eq 'it') { 'italiana' } else { 'española' })" }
     else {
         $hc = Get-Sha256 "$CdDir\CLASH.EXE"; $hs = Get-Sha256 "$CdDir\SPACE.EXE"
+        Remove-Item -Recurse -Force $CdDir   # no dejar el CD extraído (≈660 MB) tras rechazar la edición
         Fail ("Versión del juego no reconocida (CLASH.EXE {0}…, SPACE.EXE {1}…). Ediciones soportadas: española (CD de Dinamic Multimedia) e italiana." -f $hc.Substring(0, 12), $hs.Substring(0, 12))
     }
     if ($script:Edition -eq 'it') { Copy-CdImage }

@@ -423,7 +423,10 @@ check_edition() {   # en install: rechaza una edición desconocida antes de crea
     if detect_edition; then
         ok "Edición: $([[ "$SC_EDITION" == it ]] && echo italiana || echo española)"
     elif [[ "$SC_PATCH" == 1 ]]; then
-        die "Versión del juego no reconocida (CLASH.EXE $(sha256sum "$CD_DIR/CLASH.EXE" 2>/dev/null | cut -c1-12)…, SPACE.EXE $(sha256sum "$CD_DIR/SPACE.EXE" 2>/dev/null | cut -c1-12)…). Ediciones soportadas: española (CD de Dinamic Multimedia) e italiana."
+        local msg
+        msg="Versión del juego no reconocida (CLASH.EXE $(sha256sum "$CD_DIR/CLASH.EXE" 2>/dev/null | cut -c1-12)…, SPACE.EXE $(sha256sum "$CD_DIR/SPACE.EXE" 2>/dev/null | cut -c1-12)…). Ediciones soportadas: española (CD de Dinamic Multimedia) e italiana."
+        rm -rf "$CD_DIR"   # no dejar el CD extraído (≈660 MB) tras rechazar la edición
+        die "$msg"
     else
         warn "Versión del juego no reconocida; se instala sin parches (--no-patch)."
         RUNTIME_IMPORTS=()   # sus offsets son de la edición española: en otra edición no se tocan los EXE
