@@ -609,10 +609,14 @@ public static class DevEnumCache {
 [DevEnumCache]::Refresh('4EFE2452-168A-11D1-BC76-00C04FB9453B')   # renderizadores MIDI
 '@
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
-    $native = if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' }
+    # SysWOW64 = 32 bits en Windows de 64 bits; en Windows de 32 bits solo existe System32
+    $native = if ([Environment]::Is64BitProcess -or -not [Environment]::Is64BitOperatingSystem) { 'System32' } else { 'Sysnative' }
     foreach ($dir in 'SysWOW64', $native) {
         $exe = Join-Path $env:windir "$dir\WindowsPowerShell\v1.0\powershell.exe"
-        if (Test-Path $exe) { & $exe -NoProfile -NonInteractive -EncodedCommand $enc 2>&1 | Out-Null }
+        if (Test-Path $exe) {
+            Start-Process -FilePath $exe -Wait -WindowStyle Hidden `
+                -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $enc
+        }
     }
 }
 
